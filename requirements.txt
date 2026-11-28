@@ -3,3 +3,5 @@ uvicorn
 httpx
 python-multipart
 kaggle>=1.8.0
+six
+setuptools
