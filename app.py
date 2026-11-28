@@ -1,5 +1,6 @@
 import os
 import json
+import time
 import uuid
 import shutil
 import tempfile
@@ -18,32 +19,52 @@ state = {
     "tunnel_url": "",
     "secret": "",
     "kernel_id": "",
+    "token": "",
+    "last_check": 0.0,
 }
 
 RUNNER_TEMPLATE = r'''
-import os, re, time, shutil, zipfile, threading, subprocess, uuid
+import os, re, time, shutil, zipfile, threading, subprocess, uuid, json
 from pathlib import Path
 from urllib import request as urlreq
-import json
 
 CALLBACK_URL = "__CALLBACK_URL__"
 CALLBACK_SECRET = "__CALLBACK_SECRET__"
 
+def report(detail, status="starting"):
+    try:
+        payload = json.dumps({"secret": CALLBACK_SECRET, "detail": detail, "status": status}).encode()
+        req = urlreq.Request(f"{CALLBACK_URL}/api/kaggle/progress", data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        urlreq.urlopen(req, timeout=10)
+    except Exception as e:
+        print("Aviso progress:", e)
+
 def sh(cmd, cwd=None):
     print("▶", cmd)
-    subprocess.run(cmd, shell=True, cwd=cwd, check=True)
+    res = subprocess.run(cmd, shell=True, cwd=cwd, text=True, capture_output=True)
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or "")[-600:]
+        raise RuntimeError(f"Falha em '{cmd[:45]}': {err}")
 
-sh("apt-get update -qq && apt-get install -y -qq ffmpeg libportaudio2")
-os.chdir("/kaggle/working")
-if not Path("/kaggle/working/Applio").exists():
-    sh("git clone https://github.com/IAHispano/Applio.git")
-os.chdir("/kaggle/working/Applio")
-sh("sed -i 's/sudo //g' run-install.sh && chmod +x run-install.sh && bash run-install.sh")
-sh(".venv/bin/python core.py prerequisites || python3 core.py prerequisites")
-sh("pip install -q fastapi uvicorn python-multipart")
-sh("wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared")
+try:
+    report("1/4 • Preparando sistema e baixando Applio...")
+    sh("apt-get update -qq && apt-get install -y -qq ffmpeg libportaudio2")
+    os.chdir("/kaggle/working")
+    if not Path("/kaggle/working/Applio").exists():
+        sh("git clone --depth 1 https://github.com/IAHispano/Applio.git")
+    os.chdir("/kaggle/working/Applio")
 
-SERVER_CODE = """
+    report("2/4 • Instalando PyTorch e dependências (2 a 3 min)...")
+    sh("pip install -q uv fastapi uvicorn python-multipart")
+    if not Path("/kaggle/working/Applio/.venv").exists():
+        sh("python3 -m uv venv .venv --python 3.12")
+    sh("python3 -m uv pip install -q -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match --python .venv/bin/python")
+
+    report("3/4 • Baixando modelos base (RMVPE e ContentVec)...")
+    sh(".venv/bin/python core.py prerequisites --models --pretraineds-hifigan")
+    sh("wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared")
+
+    SERVER_CODE = """
 import re, uuid, shutil, zipfile, subprocess, threading
 from pathlib import Path
 from typing import List
@@ -52,8 +73,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 APPLIO_DIR = Path("/kaggle/working/Applio")
-VENV_PY = APPLIO_DIR / ".venv" / "bin" / "python"
-PYTHON_BIN = str(VENV_PY if VENV_PY.exists() else "python3")
+PYTHON_BIN = str(APPLIO_DIR / ".venv" / "bin" / "python")
 LOGS_DIR = APPLIO_DIR / "logs"
 DATASETS_DIR = APPLIO_DIR / "assets" / "datasets"
 TEMP_DIR = Path("/tmp/rvc_thiago")
@@ -199,37 +219,40 @@ async def infer(model_name: str = Form(...), pitch: int = Form(0), index_rate: f
     return FileResponse(out_p, filename=f"{safe}_convertido.wav", media_type="audio/wav")
 """
 
-Path("/kaggle/working/server.py").write_text(SERVER_CODE)
+    Path("/kaggle/working/server.py").write_text(SERVER_CODE)
 
-api_proc = subprocess.Popen(["uvicorn", "server:app", "--host", "127.0.0.1", "--port", "8000"], cwd="/kaggle/working")
-time.sleep(2)
-tunnel = subprocess.Popen(["cloudflared", "tunnel", "--url", "http://127.0.0.1:8000"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    report("4/4 • Abrindo túnel seguro com o App...")
+    api_proc = subprocess.Popen(["uvicorn", "server:app", "--host", "127.0.0.1", "--port", "8000"], cwd="/kaggle/working")
+    time.sleep(2)
+    tunnel = subprocess.Popen(["cloudflared", "tunnel", "--url", "http://127.0.0.1:8000"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
-tunnel_url = None
-for line in tunnel.stdout:
-    m = re.search(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", line)
-    if m:
-        tunnel_url = m.group(0)
-        print("Túnel pronto:", tunnel_url)
-        break
+    tunnel_url = None
+    for line in tunnel.stdout:
+        m = re.search(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", line)
+        if m:
+            tunnel_url = m.group(0)
+            break
 
-if tunnel_url:
+    if not tunnel_url:
+        raise RuntimeError("Não foi possível gerar o link do túnel Cloudflare.")
+
     payload = json.dumps({"url": tunnel_url, "secret": CALLBACK_SECRET}).encode()
     for _ in range(5):
         try:
             req = urlreq.Request(f"{CALLBACK_URL}/api/kaggle/register", data=payload, headers={"Content-Type": "application/json"}, method="POST")
             urlreq.urlopen(req, timeout=15)
             break
-        except Exception as e:
-            print("Tentando avisar o App...", e)
+        except Exception:
             time.sleep(3)
 
-while not Path("/tmp/rvc_stop.flag").exists():
-    time.sleep(5)
+    while not Path("/tmp/rvc_stop.flag").exists():
+        time.sleep(5)
 
-tunnel.terminate()
-api_proc.terminate()
-print("Sessão encerrada pelo App.")
+    tunnel.terminate()
+    api_proc.terminate()
+except Exception as e:
+    report(f"Erro no Kaggle: {e}", status="error")
+    raise
 '''
 
 class StartReq(BaseModel):
@@ -239,6 +262,11 @@ class StartReq(BaseModel):
 class RegisterReq(BaseModel):
     url: str
     secret: str
+
+class ProgressReq(BaseModel):
+    secret: str
+    detail: str
+    status: str = "starting"
 
 @app.get("/", response_class=HTMLResponse)
 def home():
@@ -268,6 +296,8 @@ def start_kaggle(req: StartReq, request: Request):
         "tunnel_url": "",
         "secret": secret,
         "kernel_id": kernel_id,
+        "token": token,
+        "last_check": time.time(),
     })
 
     work_dir = Path(tempfile.mkdtemp())
@@ -299,10 +329,20 @@ def start_kaggle(req: StartReq, request: Request):
             state.update({"status": "error", "detail": f"Erro no Kaggle: {msg}"})
             raise HTTPException(400, msg)
 
-        state["detail"] = "Kaggle ligando GPU T4 x2 e instalando RVC (~3 a 4 min)..."
+        state["detail"] = "Kaggle na fila / ligando máquina GPU T4..."
         return {"ok": True, "kernel_id": kernel_id}
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
+
+@app.post("/api/kaggle/progress")
+def update_progress(req: ProgressReq):
+    if req.secret != state["secret"]:
+        raise HTTPException(403, "Segredo inválido")
+    if state["status"] != "online":
+        state["detail"] = req.detail
+        if req.status in ("starting", "error"):
+            state["status"] = req.status
+    return {"ok": True}
 
 @app.post("/api/kaggle/register")
 def register_tunnel(req: RegisterReq):
@@ -328,6 +368,17 @@ async def get_status():
                     }
         except Exception:
             state.update({"status": "offline", "detail": "Sessão Kaggle encerrada.", "tunnel_url": ""})
+    elif state["status"] == "starting" and state["token"] and (time.time() - state["last_check"] > 15):
+        state["last_check"] = time.time()
+        try:
+            env = {**os.environ, "KAGGLE_API_TOKEN": state["token"]}
+            r = subprocess.run(["kaggle", "kernels", "status", state["kernel_id"]], env=env, capture_output=True, text=True, timeout=10)
+            out = (r.stdout or "").lower()
+            if "error" in out or "complete" in out:
+                state["status"] = "error"
+                state["detail"] = "Sessão Kaggle encerrou antes de conectar. Toque em Ligar novamente."
+        except Exception:
+            pass
     return {"status": state["status"], "detail": state["detail"], "tunnel_url": state["tunnel_url"]}
 
 @app.post("/api/kaggle/stop")
