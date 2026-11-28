@@ -28,6 +28,8 @@ import os, re, time, shutil, zipfile, threading, subprocess, uuid, json
 from pathlib import Path
 from urllib import request as urlreq
 
+os.environ["MPLBACKEND"] = "Agg"
+
 CALLBACK_URL = "__CALLBACK_URL__"
 CALLBACK_SECRET = "__CALLBACK_SECRET__"
 
@@ -41,7 +43,8 @@ def report(detail, status="starting"):
 
 def sh(cmd, cwd=None):
     print("▶", cmd)
-    res = subprocess.run(cmd, shell=True, cwd=cwd, text=True, capture_output=True)
+    env = {**os.environ, "MPLBACKEND": "Agg"}
+    res = subprocess.run(cmd, shell=True, cwd=cwd, env=env, text=True, capture_output=True)
     if res.returncode != 0:
         err = (res.stderr or res.stdout or "")[-600:]
         raise RuntimeError(f"Falha em '{cmd[:45]}': {err}")
@@ -65,12 +68,14 @@ try:
     sh("wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -O /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared")
 
     SERVER_CODE = """
-import re, uuid, shutil, zipfile, subprocess, threading
+import os, re, uuid, shutil, zipfile, subprocess, threading
 from pathlib import Path
 from typing import List
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+
+os.environ["MPLBACKEND"] = "Agg"
 
 APPLIO_DIR = Path("/kaggle/working/Applio")
 PYTHON_BIN = str(APPLIO_DIR / ".venv" / "bin" / "python")
@@ -106,9 +111,15 @@ def find_model_files(model_name):
 
 def run_cmd(cmd):
     add_log("▶ " + " ".join(cmd))
-    p = subprocess.Popen(cmd, cwd=str(APPLIO_DIR), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
-    for line in p.stdout: add_log(line)
-    if p.wait() != 0: raise RuntimeError("Falha ao executar comando")
+    env = {**os.environ, "MPLBACKEND": "Agg"}
+    p = subprocess.Popen(cmd, cwd=str(APPLIO_DIR), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    failed = False
+    for line in p.stdout:
+        add_log(line)
+        if "Training failed for model" in line:
+            failed = True
+    if p.wait() != 0 or failed:
+        raise RuntimeError("Falha ao executar comando (veja detalhes acima)")
 
 def worker(model_name, dataset_dir, sr, epochs, batch):
     try:
@@ -120,6 +131,9 @@ def worker(model_name, dataset_dir, sr, epochs, batch):
         run_cmd([PYTHON_BIN, "core.py", "extract", "--model-name", model_name, "--sample-rate", str(sr), "--cpu-cores", "4", "--gpu", "0", "--f0-method", "rmvpe", "--embedder-model", "contentvec"])
         train_state["stage"] = f"3/4 • Treinando ({epochs} épocas)..."
         run_cmd([PYTHON_BIN, "core.py", "train", "--model-name", model_name, "--sample-rate", str(sr), "--gpu", "0", "--batch-size", str(batch), "--save-every-epoch", str(save_every), "--total-epoch", str(epochs), "--pretrained"])
+        pth, _ = find_model_files(model_name)
+        if not pth:
+            raise RuntimeError("O treinamento não gerou o arquivo .pth.")
         train_state["stage"] = "4/4 • Criando arquivo .index..."
         run_cmd([PYTHON_BIN, "core.py", "index", "--model-name", model_name, "--index-algorithm", "Auto"])
         train_state["stage"] = "Concluído!"
@@ -214,7 +228,8 @@ async def infer(model_name: str = Form(...), pitch: int = Form(0), index_rate: f
     out_p = TEMP_DIR / f"out_{jid}.wav"
     with open(in_p, "wb") as f: shutil.copyfileobj(audio.file, f)
     cmd = [PYTHON_BIN, "core.py", "infer", "--input-path", str(in_p), "--output-path", str(out_p), "--pth-path", str(pth), "--index-path", str(idx) if idx else "", "--pitch", str(pitch), "--index-rate", str(index_rate), "--volume-envelope", "1", "--protect", str(protect), "--f0-method", f0_method, "--embedder-model", "contentvec"]
-    res = subprocess.run(cmd, cwd=str(APPLIO_DIR), capture_output=True, text=True)
+    env = {**os.environ, "MPLBACKEND": "Agg"}
+    res = subprocess.run(cmd, cwd=str(APPLIO_DIR), env=env, capture_output=True, text=True)
     if res.returncode != 0 or not out_p.exists(): raise HTTPException(500, res.stderr[-400:])
     return FileResponse(out_p, filename=f"{safe}_convertido.wav", media_type="audio/wav")
 """
@@ -222,7 +237,8 @@ async def infer(model_name: str = Form(...), pitch: int = Form(0), index_rate: f
     Path("/kaggle/working/server.py").write_text(SERVER_CODE)
 
     report("4/4 • Abrindo túnel seguro com o App...")
-    api_proc = subprocess.Popen(["uvicorn", "server:app", "--host", "127.0.0.1", "--port", "8000"], cwd="/kaggle/working")
+    env = {**os.environ, "MPLBACKEND": "Agg"}
+    api_proc = subprocess.Popen(["uvicorn", "server:app", "--host", "127.0.0.1", "--port", "8000"], cwd="/kaggle/working", env=env)
     time.sleep(2)
     tunnel = subprocess.Popen(["cloudflared", "tunnel", "--url", "http://127.0.0.1:8000"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
@@ -374,9 +390,9 @@ async def get_status():
             env = {**os.environ, "KAGGLE_API_TOKEN": state["token"]}
             r = subprocess.run(["kaggle", "kernels", "status", state["kernel_id"]], env=env, capture_output=True, text=True, timeout=10)
             out = (r.stdout or "").lower()
-            if "error" in out or "complete" in out:
+            if "error" in out or "complete" in out or "cancel" in out:
                 state["status"] = "error"
-                state["detail"] = "Sessão Kaggle encerrou antes de conectar. Toque em Ligar novamente."
+                state["detail"] = "Sessão Kaggle encerrada/cancelada. Toque em Ligar novamente."
         except Exception:
             pass
     return {"status": state["status"], "detail": state["detail"], "tunnel_url": state["tunnel_url"]}
