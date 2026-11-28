@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RVC do Thiago</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+
+  <div class="max-w-4xl mx-auto px-4 py-6">
+    <!-- Cabeçalho -->
+    <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
+      <div>
+        <h1 class="text-2xl font-bold text-white">🎙️ RVC do Thiago</h1>
+        <p class="text-sm text-slate-400">Treinamento e conversão de voz direto pelo App</p>
+      </div>
+      <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700 self-start">
+        <span id="statusDot" class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+        <span id="statusText">Desconectado</span>
+      </div>
+    </header>
+
+    <!-- Painel de Conexão Automática Kaggle -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4 mb-6 shadow-lg space-y-3">
+      <div class="grid sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-400 mb-1">Usuário do Kaggle (está na URL do seu perfil)</label>
+          <input id="kgUser" type="text" placeholder="ex: thiago_silva"
+            class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-400 mb-1">API Token do Kaggle (KGAT_...)</label>
+          <input id="kgToken" type="password" placeholder="KGAT_..."
+            class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
+        </div>
+      </div>
+
+      <div class="flex flex-wrap gap-2">
+        <button id="btnStartKg" onclick="startKaggle()"
+          class="flex-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 transition text-white text-sm font-semibold px-4 py-2.5 rounded-xl cursor-pointer">
+          ⚡ Ligar Kaggle Agora
+        </button>
+        <button id="btnStopKg" onclick="stopKaggle()" class="hidden bg-rose-600 hover:bg-rose-500 transition text-white text-sm font-semibold px-4 py-2.5 rounded-xl cursor-pointer">
+          🛑 Desligar GPU
+        </button>
+      </div>
+    </section>
+
+    <!-- Abas -->
+    <nav class="flex gap-2 mb-5 border-b border-slate-800 pb-2 overflow-x-auto">
+      <button onclick="switchTab('infer')" id="tab-infer" class="px-4 py-2 rounded-xl text-sm font-semibold bg-indigo-600 text-white whitespace-nowrap cursor-pointer">🎧 Converter Voz</button>
+      <button onclick="switchTab('train')" id="tab-train" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-400 hover:bg-slate-800 whitespace-nowrap cursor-pointer">🧠 Treinar Modelo</button>
+      <button onclick="switchTab('models')" id="tab-models" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-400 hover:bg-slate-800 whitespace-nowrap cursor-pointer">📦 Meus Modelos</button>
+    </nav>
+
+    <!-- ABA 1: CONVERTER -->
+    <section id="panel-infer" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-5 shadow-lg">
+      <div class="grid sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-300 mb-1.5">Modelo de Voz</label>
+          <div class="flex gap-2">
+            <select id="inferModel" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm">
+              <option value="">Ligue o Kaggle primeiro...</option>
+            </select>
+            <button onclick="loadModels()" class="px-3 bg-slate-800 hover:bg-slate-700 rounded-xl text-sm cursor-pointer">🔄</button>
+          </div>
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-300 mb-1.5">Áudio para Converter</label>
+          <input id="inferAudio" type="file" accept="audio/*"
+            class="w-full text-sm text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-indigo-400 bg-slate-950 border border-slate-700 rounded-xl p-1" />
+        </div>
+      </div>
+
+      <div class="grid sm:grid-cols-2 gap-4">
+        <div>
+          <div class="flex justify-between text-sm mb-1"><span>Tom (Pitch)</span><span id="pitchVal" class="font-mono text-indigo-400">0</span></div>
+          <input id="pitch" type="range" min="-12" max="12" step="1" value="0" oninput="document.getElementById('pitchVal').innerText=this.value" class="w-full accent-indigo-500" />
+          <p class="text-xs text-slate-500">0 = igual • +12 = mais agudo • -12 = mais grave</p>
+        </div>
+        <div>
+          <div class="flex justify-between text-sm mb-1"><span>Força do Timbre</span><span id="indexVal" class="font-mono text-indigo-400">0.75</span></div>
+          <input id="indexRate" type="range" min="0" max="1" step="0.05" value="0.75" oninput="document.getElementById('indexVal').innerText=this.value" class="w-full accent-indigo-500" />
+        </div>
+        <div>
+          <div class="flex justify-between text-sm mb-1"><span>Proteção de Consoantes</span><span id="protectVal" class="font-mono text-indigo-400">0.33</span></div>
+          <input id="protect" type="range" min="0" max="0.5" step="0.01" value="0.33" oninput="document.getElementById('protectVal').innerText=this.value" class="w-full accent-indigo-500" />
+        </div>
+        <div>
+          <label class="block text-sm text-slate-300 mb-1">Extrator</label>
+          <select id="f0Method" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm">
+            <option value="rmvpe" selected>RMVPE (Recomendado)</option>
+            <option value="fcpe">FCPE (Mais rápido)</option>
+            <option value="crepe">CREPE</option>
+          </select>
+        </div>
+      </div>
+
+      <button id="btnInfer" onclick="runInference()" class="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold py-3 rounded-xl cursor-pointer">
+        ✨ Converter Voz Agora
+      </button>
+
+      <div id="inferResult" class="hidden bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
+        <p class="text-xs font-semibold uppercase text-emerald-400">Áudio Convertido</p>
+        <audio id="audioPlayer" controls class="w-full"></audio>
+        <a id="downloadAudioBtn" download="voz_convertida.wav" class="inline-block text-sm font-semibold text-indigo-400">⬇️ Baixar áudio (.wav)</a>
+      </div>
+    </section>
+
+    <!-- ABA 2: TREINAR -->
+    <section id="panel-train" class="hidden bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-5 shadow-lg">
+      <div class="grid sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-300 mb-1">Nome do Modelo (sem espaços)</label>
+          <input id="trainName" type="text" placeholder="ex: thiago_voz" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-300 mb-1">Áudios Limpos (ou .zip)</label>
+          <input id="trainFiles" type="file" multiple accept="audio/*,.zip"
+            class="w-full text-sm text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-indigo-400 bg-slate-950 border border-slate-700 rounded-xl p-1" />
+        </div>
+      </div>
+      <div class="grid grid-cols-3 gap-3">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Épocas</label>
+          <input id="trainEpochs" type="number" value="150" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Sample Rate</label>
+          <select id="trainSr" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm">
+            <option value="40000" selected>40 kHz</option>
+            <option value="48000">48 kHz</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Batch Size</label>
+          <input id="trainBatch" type="number" value="8" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
+        </div>
+      </div>
+      <button id="btnTrain" onclick="startTraining()" class="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold py-3 rounded-xl cursor-pointer">
+        🚀 Iniciar Treinamento
+      </button>
+      <div id="trainMonitor" class="hidden bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2">
+        <div class="flex justify-between"><span id="trainStage" class="text-sm font-semibold text-indigo-400"></span><span id="trainStatus" class="text-xs px-2 py-0.5 rounded bg-slate-800"></span></div>
+        <pre id="trainLogs" class="text-xs text-slate-400 font-mono max-h-56 overflow-y-auto whitespace-pre-wrap"></pre>
+      </div>
+    </section>
+
+    <!-- ABA 3: MODELOS -->
+    <section id="panel-models" class="hidden bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-5 shadow-lg">
+      <div>
+        <h2 class="text-sm font-semibold text-white mb-1">Importar Modelo Salvo (.zip / .pth / .index)</h2>
+        <div class="flex flex-col sm:flex-row gap-2">
+          <input id="uploadModelName" type="text" placeholder="Nome (ex: thiago_voz)" class="sm:w-1/3 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
+          <input id="uploadModelFiles" type="file" multiple accept=".pth,.index,.zip" class="flex-1 text-sm bg-slate-950 border border-slate-700 rounded-xl p-1" />
+          <button onclick="uploadModel()" class="bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold px-4 py-2 rounded-xl cursor-pointer">Enviar</button>
+        </div>
+      </div>
+      <div class="border-t border-slate-800 pt-4">
+        <div class="flex justify-between mb-2"><h2 class="text-sm font-semibold">Modelos nesta sessão</h2><button onclick="loadModels()" class="text-xs text-indigo-400 cursor-pointer">🔄 Atualizar</button></div>
+        <div id="modelsList" class="space-y-2 text-sm text-slate-400">Ligue o Kaggle primeiro.</div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    let RVC_API = "";
+    let trainTimer = null;
+
+    $("kgUser").value = localStorage.getItem("kg_user") || "";
+    $("kgToken").value = localStorage.getItem("kg_token") || "";
+
+    function switchTab(tab) {
+      ["infer", "train", "models"].forEach(t => {
+        $("panel-" + t).classList.toggle("hidden", t !== tab);
+        $("tab-" + t).className = t === tab
+          ? "px-4 py-2 rounded-xl text-sm font-semibold bg-indigo-600 text-white whitespace-nowrap cursor-pointer"
+          : "px-4 py-2 rounded-xl text-sm font-semibold text-slate-400 hover:bg-slate-800 whitespace-nowrap cursor-pointer";
+      });
+    }
+
+    async function pollKaggle() {
+      try {
+        const res = await fetch("/api/kaggle/status");
+        const data = await res.json();
+        $("statusText").innerText = data.detail;
+
+        if (data.status === "online" && data.tunnel_url) {
+          $("statusDot").className = "w-2.5 h-2.5 rounded-full bg-emerald-400";
+          $("btnStopKg").classList.remove("hidden");
+          $("btnStartKg").disabled = false;
+          $("btnStartKg").innerText = "⚡ Reiniciar Kaggle";
+          if (RVC_API !== data.tunnel_url) {
+            RVC_API = data.tunnel_url;
+            await loadModels();
+            pollTrainStatus();
+          }
+        } else if (data.status === "starting") {
+          $("statusDot").className = "w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse";
+          $("btnStartKg").disabled = true;
+          $("btnStartKg").innerText = "⏳ Ligando Kaggle...";
+        } else {
+          $("statusDot").className = "w-2.5 h-2.5 rounded-full bg-rose-500";
+          $("btnStopKg").classList.add("hidden");
+          $("btnStartKg").disabled = false;
+          $("btnStartKg").innerText = "⚡ Ligar Kaggle Agora";
+          RVC_API = "";
+        }
+      } catch (e) {}
+    }
+
+    setInterval(pollKaggle, 4000);
+    pollKaggle();
+
+    async function startKaggle() {
+      const username = $("kgUser").value.trim();
+      const token = $("kgToken").value.trim();
+      if (!username || !token) return alert("Preencha o Usuário e o Token (KGAT_...) do Kaggle.");
+      localStorage.setItem("kg_user", username);
+      localStorage.setItem("kg_token", token);
+
+      $("btnStartKg").disabled = true;
+      $("btnStartKg").innerText = "⏳ Enviando para o Kaggle...";
+      const res = await fetch("/api/kaggle/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, token })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        alert("Erro: " + (err.detail || "Falha ao ligar Kaggle"));
+        $("btnStartKg").disabled = false;
+        $("btnStartKg").innerText = "⚡ Ligar Kaggle Agora";
+      } else {
+        pollKaggle();
+      }
+    }
+
+    async function stopKaggle() {
+      await fetch("/api/kaggle/stop", { method: "POST" });
+      RVC_API = "";
+      pollKaggle();
+    }
+
+    async function loadModels() {
+      if (!RVC_API) return;
+      const res = await fetch(`${RVC_API}/models`);
+      const data = await res.json();
+      if (!data.models.length) {
+        $("inferModel").innerHTML = `<option value="">Nenhum modelo ainda</option>`;
+        $("modelsList").innerHTML = `<p class="text-slate-500">Treine um modelo ou importe um .zip acima.</p>`;
+        return;
+      }
+      $("inferModel").innerHTML = data.models.map(m => `<option value="${m.name}">${m.name}</option>`).join("");
+      $("modelsList").innerHTML = data.models.map(m => `
+        <div class="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl px-4 py-3">
+          <div><p class="font-semibold text-white">${m.name}</p><p class="text-xs text-slate-500">${m.pth}</p></div>
+          <a href="${RVC_API}/models/${encodeURIComponent(m.name)}/download" class="text-xs font-semibold bg-slate-800 text-indigo-400 px-3 py-2 rounded-lg">⬇️ Baixar .zip</a>
+        </div>
+      `).join("");
+    }
+
+    async function runInference() {
+      if (!RVC_API || !$("inferModel").value || !$("inferAudio").files.length) return alert("Ligue o Kaggle, escolha o modelo e selecione um áudio.");
+      $("btnInfer").disabled = true;
+      $("btnInfer").innerText = "⏳ Convertendo...";
+      const fd = new FormData();
+      fd.append("model_name", $("inferModel").value);
+      fd.append("pitch", $("pitch").value);
+      fd.append("index_rate", $("indexRate").value);
+      fd.append("protect", $("protect").value);
+      fd.append("f0_method", $("f0Method").value);
+      fd.append("audio", $("inferAudio").files[0]);
+      try {
+        const res = await fetch(`${RVC_API}/infer`, { method: "POST", body: fd });
+        if (!res.ok) throw new Error(await res.text());
+        const url = URL.createObjectURL(await res.blob());
+        $("audioPlayer").src = url;
+        $("downloadAudioBtn").href = url;
+        $("inferResult").classList.remove("hidden");
+      } catch (e) { alert("Erro: " + e.message); }
+      finally { $("btnInfer").disabled = false; $("btnInfer").innerText = "✨ Converter Voz Agora"; }
+    }
+
+    async function startTraining() {
+      if (!RVC_API || !$("trainName").value.trim() || !$("trainFiles").files.length) return alert("Ligue o Kaggle, dê um nome ao modelo e escolha os áudios.");
+      const fd = new FormData();
+      fd.append("model_name", $("trainName").value.trim());
+      fd.append("epochs", $("trainEpochs").value);
+      fd.append("sample_rate", $("trainSr").value);
+      fd.append("batch_size", $("trainBatch").value);
+      for (const f of $("trainFiles").files) fd.append("files", f);
+      $("btnTrain").disabled = true;
+      const res = await fetch(`${RVC_API}/train`, { method: "POST", body: fd });
+      if (!res.ok) { alert(await res.text()); $("btnTrain").disabled = false; return; }
+      $("trainMonitor").classList.remove("hidden");
+      if (trainTimer) clearInterval(trainTimer);
+      trainTimer = setInterval(pollTrainStatus, 3000);
+      pollTrainStatus();
+    }
+
+    async function pollTrainStatus() {
+      if (!RVC_API) return;
+      const res = await fetch(`${RVC_API}/train/status`);
+      const data = await res.json();
+      if (data.status === "idle") return;
+      $("trainMonitor").classList.remove("hidden");
+      $("trainStage").innerText = data.stage || data.status;
+      $("trainStatus").innerText = data.status;
+      $("trainLogs").innerText = (data.logs || []).join("\n");
+      $("trainLogs").scrollTop = $("trainLogs").scrollHeight;
+      if (!data.running) {
+        $("btnTrain").disabled = false;
+        clearInterval(trainTimer); trainTimer = null;
+        if (data.status === "completed") loadModels();
+      }
+    }
+
+    async function uploadModel() {
+      if (!RVC_API || !$("uploadModelName").value.trim() || !$("uploadModelFiles").files.length) return alert("Preencha o nome e selecione o arquivo.");
+      const fd = new FormData();
+      fd.append("model_name", $("uploadModelName").value.trim());
+      for (const f of $("uploadModelFiles").files) fd.append("files", f);
+      const res = await fetch(`${RVC_API}/models/upload`, { method: "POST", body: fd });
+      if (res.ok) { alert("Modelo carregado!"); loadModels(); }
+    }
+  </script>
+</body>
+</html>
