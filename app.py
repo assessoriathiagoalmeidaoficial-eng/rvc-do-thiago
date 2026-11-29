@@ -52,16 +52,16 @@ def sh(cmd, cwd=None):
 try:
     report("1/4 • Preparando sistema e baixando Applio...")
     sh("apt-get update -qq && apt-get install -y -qq ffmpeg libportaudio2")
-    os.chdir("/kaggle/working")
-    if not Path("/kaggle/working/Applio").exists():
+    os.chdir("/tmp")
+    if not Path("/tmp/Applio").exists():
         sh("git clone --depth 1 https://github.com/IAHispano/Applio.git")
-    os.chdir("/kaggle/working/Applio")
+    os.chdir("/tmp/Applio")
 
     report("2/4 • Instalando PyTorch e dependências (2 a 3 min)...")
-    sh("pip install -q uv fastapi uvicorn python-multipart")
-    if not Path("/kaggle/working/Applio/.venv").exists():
+    sh("pip install --no-cache-dir -q uv fastapi uvicorn python-multipart")
+    if not Path("/tmp/Applio/.venv").exists():
         sh("python3 -m uv venv .venv --python 3.12")
-    sh("python3 -m uv pip install -q -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match --python .venv/bin/python")
+    sh("python3 -m uv pip install --no-cache -q -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match --python .venv/bin/python")
 
     report("3/4 • Baixando modelos base (RMVPE e ContentVec)...")
     sh(".venv/bin/python core.py prerequisites --models --pretraineds-hifigan")
@@ -77,7 +77,7 @@ from fastapi.responses import FileResponse
 
 os.environ["MPLBACKEND"] = "Agg"
 
-APPLIO_DIR = Path("/kaggle/working/Applio")
+APPLIO_DIR = Path("/tmp/Applio")
 PYTHON_BIN = str(APPLIO_DIR / ".venv" / "bin" / "python")
 LOGS_DIR = APPLIO_DIR / "logs"
 DATASETS_DIR = APPLIO_DIR / "assets" / "datasets"
@@ -124,17 +124,38 @@ def run_cmd(cmd):
 def worker(model_name, dataset_dir, sr, epochs, batch):
     try:
         train_state.update({"running": True, "status": "running", "model_name": model_name, "logs": []})
-        save_every = max(10, min(50, epochs // 3))
+        save_every = max(50, min(100, epochs // 3))
         train_state["stage"] = "1/4 • Pré-processando áudios..."
         run_cmd([PYTHON_BIN, "core.py", "preprocess", "--model-name", model_name, "--dataset-path", str(dataset_dir), "--sample-rate", str(sr), "--cpu-cores", "4"])
+        shutil.rmtree(dataset_dir, ignore_errors=True)
         train_state["stage"] = "2/4 • Extraindo pitch (RMVPE)..."
         run_cmd([PYTHON_BIN, "core.py", "extract", "--model-name", model_name, "--sample-rate", str(sr), "--cpu-cores", "4", "--gpu", "0", "--f0-method", "rmvpe", "--embedder-model", "contentvec"])
         train_state["stage"] = f"3/4 • Treinando ({epochs} épocas)..."
-        run_cmd([PYTHON_BIN, "core.py", "train", "--model-name", model_name, "--sample-rate", str(sr), "--gpu", "0", "--batch-size", str(batch), "--save-every-epoch", str(save_every), "--total-epoch", str(epochs), "--pretrained"])
+        run_cmd([PYTHON_BIN, "core.py", "train", "--model-name", model_name, "--sample-rate", str(sr), "--gpu", "0", "--batch-size", str(batch), "--save-every-epoch", str(save_every), "--total-epoch", str(epochs), "--save-only-latest", "--pretrained"])
         pth, _ = find_model_files(model_name)
         if not pth:
             raise RuntimeError("O treinamento não gerou o arquivo .pth.")
         train_state["stage"] = "4/4 • Criando arquivo .index..."
+        run_cmd([PYTHON_BIN, "core.py", "index", "--model-name", model_name, "--index-algorithm", "Auto"])
+        train_state["stage"] = "Concluído!"
+        train_state["status"] = "completed"
+    except Exception as e:
+        train_state["status"] = "error"
+        train_state["stage"] = f"Erro: {e}"
+        add_log(f"❌ {e}")
+    finally:
+        train_state["running"] = False
+
+def resume_worker(model_name, sr, epochs, batch):
+    try:
+        train_state.update({"running": True, "status": "running", "model_name": model_name, "logs": []})
+        save_every = max(50, min(100, epochs // 3))
+        train_state["stage"] = f"♻️ Continuando treino até {epochs} épocas..."
+        run_cmd([PYTHON_BIN, "core.py", "train", "--model-name", model_name, "--sample-rate", str(sr), "--gpu", "0", "--batch-size", str(batch), "--save-every-epoch", str(save_every), "--total-epoch", str(epochs), "--save-only-latest", "--pretrained"])
+        pth, _ = find_model_files(model_name)
+        if not pth:
+            raise RuntimeError("O treinamento não gerou o arquivo .pth.")
+        train_state["stage"] = "Atualizando arquivo .index..."
         run_cmd([PYTHON_BIN, "core.py", "index", "--model-name", model_name, "--index-algorithm", "Auto"])
         train_state["stage"] = "Concluído!"
         train_state["status"] = "completed"
@@ -166,8 +187,15 @@ def list_models():
         for d in sorted(LOGS_DIR.iterdir()):
             if d.is_dir():
                 pth, idx = find_model_files(d.name)
-                if pth:
-                    models.append({"name": d.name, "pth": pth.name, "has_index": idx is not None, "index": idx.name if idx else None})
+                has_gd = any(d.glob("G_*.pth")) and any(d.glob("D_*.pth"))
+                if pth or has_gd:
+                    models.append({
+                        "name": d.name,
+                        "pth": pth.name if pth else "Em treinamento",
+                        "has_pth": pth is not None,
+                        "has_index": idx is not None,
+                        "has_checkpoint": has_gd
+                    })
     return {"models": models}
 
 @app.post("/models/upload")
@@ -198,6 +226,21 @@ def download_model(model_name: str):
         if idx: zf.write(idx, arcname=f"{safe}.index")
     return FileResponse(zp, filename=f"{safe}_modelo.zip", media_type="application/zip")
 
+@app.get("/models/{model_name}/download-full")
+def download_full_training(model_name: str):
+    safe = sanitize_name(model_name)
+    model_dir = LOGS_DIR / safe
+    if not model_dir.exists(): raise HTTPException(404, "Pasta do treino não encontrada.")
+    zp = TEMP_DIR / f"{safe}_treino_completo.zip"
+    with zipfile.ZipFile(zp, "w", zipfile.ZIP_STORED) as zf:
+        for p in model_dir.rglob("*"):
+            if p.is_file():
+                rel = p.relative_to(model_dir)
+                if rel.parts[0] == "eval":
+                    continue
+                zf.write(p, arcname=str(rel))
+    return FileResponse(zp, filename=f"{safe}_treino_completo.zip", media_type="application/zip")
+
 @app.post("/train")
 async def start_train(model_name: str = Form(...), epochs: int = Form(150), sample_rate: int = Form(40000), batch_size: int = Form(8), files: List[UploadFile] = File(...)):
     if train_state["running"]: raise HTTPException(409, "Treino já em andamento")
@@ -212,6 +255,30 @@ async def start_train(model_name: str = Form(...), epochs: int = Form(150), samp
             with zipfile.ZipFile(dest, "r") as zf: zf.extractall(dd)
             dest.unlink()
     threading.Thread(target=worker, args=(safe, dd, sample_rate, epochs, batch_size), daemon=True).start()
+    return {"ok": True}
+
+@app.post("/train/resume")
+async def resume_train(model_name: str = Form(...), epochs: int = Form(400), sample_rate: int = Form(40000), batch_size: int = Form(8), backup_zip: UploadFile = File(...)):
+    if train_state["running"]: raise HTTPException(409, "Treino já em andamento")
+    safe = sanitize_name(model_name)
+    model_dir = LOGS_DIR / safe
+    if model_dir.exists(): shutil.rmtree(model_dir)
+    model_dir.mkdir(parents=True, exist_ok=True)
+    zp = TEMP_DIR / f"resume_{uuid.uuid4().hex[:8]}.zip"
+    with open(zp, "wb") as out: shutil.copyfileobj(backup_zip.file, out)
+    with zipfile.ZipFile(zp, "r") as zf: zf.extractall(model_dir)
+    zp.unlink(missing_ok=True)
+
+    fl = model_dir / "filelist.txt"
+    if fl.exists():
+        txt = fl.read_text(encoding="utf-8", errors="ignore")
+        txt = re.sub(r"/[^\s|]*/logs/[^/]+/", f"/tmp/Applio/logs/{safe}/", txt)
+        fl.write_text(txt, encoding="utf-8")
+
+    if not (any(model_dir.glob("G_*.pth")) and any(model_dir.glob("D_*.pth"))):
+        raise HTTPException(400, "Esse .zip não tem os arquivos G_*.pth e D_*.pth para continuar o treino.")
+
+    threading.Thread(target=resume_worker, args=(safe, sample_rate, epochs, batch_size), daemon=True).start()
     return {"ok": True}
 
 @app.get("/train/status")
@@ -234,11 +301,11 @@ async def infer(model_name: str = Form(...), pitch: int = Form(0), index_rate: f
     return FileResponse(out_p, filename=f"{safe}_convertido.wav", media_type="audio/wav")
 """
 
-    Path("/kaggle/working/server.py").write_text(SERVER_CODE)
+    Path("/tmp/server.py").write_text(SERVER_CODE)
 
     report("4/4 • Abrindo túnel seguro com o App...")
     env = {**os.environ, "MPLBACKEND": "Agg"}
-    api_proc = subprocess.Popen(["uvicorn", "server:app", "--host", "127.0.0.1", "--port", "8000"], cwd="/kaggle/working", env=env)
+    api_proc = subprocess.Popen(["uvicorn", "server:app", "--host", "127.0.0.1", "--port", "8000"], cwd="/tmp", env=env)
     time.sleep(2)
     tunnel = subprocess.Popen(["cloudflared", "tunnel", "--url", "http://127.0.0.1:8000"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
