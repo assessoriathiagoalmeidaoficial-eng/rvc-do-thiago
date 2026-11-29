@@ -51,7 +51,7 @@ def sh(cmd, cwd=None):
 
 try:
     report("1/4 • Preparando sistema e baixando Applio...")
-    sh("apt-get update -qq && apt-get install -y -qq ffmpeg libportaudio2")
+    sh("apt-get update -qq && apt-get install -y -qq ffmpeg libportaudio2 openssh-client")
     os.chdir("/tmp")
     if not Path("/tmp/Applio").exists():
         sh("git clone --depth 1 https://github.com/IAHispano/Applio.git")
@@ -307,17 +307,55 @@ async def infer(model_name: str = Form(...), pitch: int = Form(0), index_rate: f
     env = {**os.environ, "MPLBACKEND": "Agg"}
     api_proc = subprocess.Popen(["uvicorn", "server:app", "--host", "127.0.0.1", "--port", "8000"], cwd="/tmp", env=env)
     time.sleep(2)
-    tunnel = subprocess.Popen(["cloudflared", "tunnel", "--url", "http://127.0.0.1:8000"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
+    tunnel = None
     tunnel_url = None
-    for line in tunnel.stdout:
-        m = re.search(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", line)
-        if m:
-            tunnel_url = m.group(0)
+    last_logs = []
+
+    for attempt in range(3):
+        proto_args = ["--protocol", "http2"] if attempt < 2 else []
+        tunnel = subprocess.Popen(
+            ["cloudflared", "tunnel", "--no-autoupdate", *proto_args, "--url", "http://127.0.0.1:8000"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        )
+        t_start = time.time()
+        for line in tunnel.stdout:
+            last_logs.append(line.strip())
+            last_logs = last_logs[-10:]
+            m = re.search(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", line)
+            if m:
+                tunnel_url = m.group(0)
+                break
+            if time.time() - t_start > 25:
+                break
+        if tunnel_url:
             break
+        try:
+            tunnel.terminate()
+        except Exception:
+            pass
+        time.sleep(3)
 
     if not tunnel_url:
-        raise RuntimeError("Não foi possível gerar o link do túnel Cloudflare.")
+        tunnel = subprocess.Popen(
+            ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ServerAliveInterval=30", "-R", "80:127.0.0.1:8000", "nokey@localhost.run"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        )
+        t_start = time.time()
+        for line in tunnel.stdout:
+            last_logs.append(line.strip())
+            last_logs = last_logs[-10:]
+            m = re.search(r"https://[a-zA-Z0-9-]+\.lhr\.life", line)
+            if m:
+                tunnel_url = m.group(0)
+                break
+            if time.time() - t_start > 25:
+                break
+
+    if not tunnel_url:
+        raise RuntimeError("Não foi possível abrir o túnel: " + " | ".join(last_logs[-4:]))
+
+    threading.Thread(target=lambda p: [None for _ in p.stdout], args=(tunnel,), daemon=True).start()
 
     payload = json.dumps({"url": tunnel_url, "secret": CALLBACK_SECRET}).encode()
     for _ in range(5):
