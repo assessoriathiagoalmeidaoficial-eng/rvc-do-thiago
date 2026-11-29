@@ -9,7 +9,6 @@
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
 
   <div class="max-w-4xl mx-auto px-4 py-6">
-    <!-- Cabeçalho -->
     <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
       <div>
         <h1 class="text-2xl font-bold text-white">🎙️ RVC do Thiago</h1>
@@ -21,12 +20,11 @@
       </div>
     </header>
 
-    <!-- Painel de Conexão Automática Kaggle -->
     <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4 mb-6 shadow-lg space-y-3">
       <div class="grid sm:grid-cols-2 gap-3">
         <div>
-          <label class="block text-xs font-semibold text-slate-400 mb-1">Usuário do Kaggle (está na URL do seu perfil)</label>
-          <input id="kgUser" type="text" placeholder="ex: thiago_silva"
+          <label class="block text-xs font-semibold text-slate-400 mb-1">Usuário do Kaggle</label>
+          <input id="kgUser" type="text" placeholder="ex: thiagoalmeidaymt"
             class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white" />
         </div>
         <div>
@@ -47,7 +45,6 @@
       </div>
     </section>
 
-    <!-- Abas -->
     <nav class="flex gap-2 mb-5 border-b border-slate-800 pb-2 overflow-x-auto">
       <button onclick="switchTab('infer')" id="tab-infer" class="px-4 py-2 rounded-xl text-sm font-semibold bg-indigo-600 text-white whitespace-nowrap cursor-pointer">🎧 Converter Voz</button>
       <button onclick="switchTab('train')" id="tab-train" class="px-4 py-2 rounded-xl text-sm font-semibold text-slate-400 hover:bg-slate-800 whitespace-nowrap cursor-pointer">🧠 Treinar Modelo</button>
@@ -108,39 +105,82 @@
       </div>
     </section>
 
-    <!-- ABA 2: TREINAR -->
-    <section id="panel-train" class="hidden bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-5 shadow-lg">
-      <div class="grid sm:grid-cols-2 gap-4">
-        <div>
-          <label class="block text-sm font-medium text-slate-300 mb-1">Nome do Modelo (sem espaços)</label>
-          <input id="trainName" type="text" placeholder="ex: thiago_voz" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+    <!-- ABA 2: TREINAR E CONTINUAR TREINO -->
+    <section id="panel-train" class="hidden space-y-5">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-lg">
+        <h2 class="text-sm font-semibold text-emerald-400 uppercase tracking-wider">Novo Treinamento</h2>
+        <div class="grid sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-sm font-medium text-slate-300 mb-1">Nome do Modelo (sem espaços)</label>
+            <input id="trainName" type="text" placeholder="ex: Pintinho" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-300 mb-1">Áudios Limpos (ou .zip)</label>
+            <input id="trainFiles" type="file" multiple accept="audio/*,.zip"
+              class="w-full text-sm text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-indigo-400 bg-slate-950 border border-slate-700 rounded-xl p-1" />
+          </div>
         </div>
-        <div>
-          <label class="block text-sm font-medium text-slate-300 mb-1">Áudios Limpos (ou .zip)</label>
-          <input id="trainFiles" type="file" multiple accept="audio/*,.zip"
-            class="w-full text-sm text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-indigo-400 bg-slate-950 border border-slate-700 rounded-xl p-1" />
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Épocas</label>
+            <input id="trainEpochs" type="number" value="250" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Sample Rate</label>
+            <select id="trainSr" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm">
+              <option value="40000" selected>40 kHz</option>
+              <option value="48000">48 kHz</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Batch Size</label>
+            <input id="trainBatch" type="number" value="8" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
+          </div>
         </div>
+        <button id="btnTrain" onclick="startTraining()" class="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold py-3 rounded-xl cursor-pointer">
+          🚀 Iniciar Treinamento
+        </button>
       </div>
-      <div class="grid grid-cols-3 gap-3">
+
+      <!-- CONTINUAR TREINO SALVO -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-lg">
         <div>
-          <label class="block text-xs text-slate-400 mb-1">Épocas</label>
-          <input id="trainEpochs" type="number" value="150" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
+          <h2 class="text-sm font-semibold text-amber-400 uppercase tracking-wider">♻️ Continuar Treino Salvo</h2>
+          <p class="text-xs text-slate-400 mt-1">Suba o arquivo <b>_treino_completo.zip</b> que você baixou em Meus Modelos e coloque um número de épocas maior que o anterior.</p>
         </div>
-        <div>
-          <label class="block text-xs text-slate-400 mb-1">Sample Rate</label>
-          <select id="trainSr" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm">
-            <option value="40000" selected>40 kHz</option>
-            <option value="48000">48 kHz</option>
-          </select>
+        <div class="grid sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-sm font-medium text-slate-300 mb-1">Mesmo Nome do Modelo</label>
+            <input id="resumeName" type="text" placeholder="ex: Pintinho" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-300 mb-1">Arquivo _treino_completo.zip</label>
+            <input id="resumeZip" type="file" accept=".zip"
+              class="w-full text-sm text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-amber-400 bg-slate-950 border border-slate-700 rounded-xl p-1" />
+          </div>
         </div>
-        <div>
-          <label class="block text-xs text-slate-400 mb-1">Batch Size</label>
-          <input id="trainBatch" type="number" value="8" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Novo Total de Épocas</label>
+            <input id="resumeEpochs" type="number" value="500" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Mesma Sample Rate</label>
+            <select id="resumeSr" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm">
+              <option value="40000" selected>40 kHz</option>
+              <option value="48000">48 kHz</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Batch Size</label>
+            <input id="resumeBatch" type="number" value="8" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
+          </div>
         </div>
+        <button id="btnResume" onclick="startResumeTraining()" class="w-full bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-semibold py-3 rounded-xl cursor-pointer">
+          ♻️ Continuar Treinamento de Onde Parou
+        </button>
       </div>
-      <button id="btnTrain" onclick="startTraining()" class="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-semibold py-3 rounded-xl cursor-pointer">
-        🚀 Iniciar Treinamento
-      </button>
+
       <div id="trainMonitor" class="hidden bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2">
         <div class="flex justify-between"><span id="trainStage" class="text-sm font-semibold text-indigo-400"></span><span id="trainStatus" class="text-xs px-2 py-0.5 rounded bg-slate-800"></span></div>
         <pre id="trainLogs" class="text-xs text-slate-400 font-mono max-h-56 overflow-y-auto whitespace-pre-wrap"></pre>
@@ -150,9 +190,9 @@
     <!-- ABA 3: MODELOS -->
     <section id="panel-models" class="hidden bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-5 shadow-lg">
       <div>
-        <h2 class="text-sm font-semibold text-white mb-1">Importar Modelo Salvo (.zip / .pth / .index)</h2>
+        <h2 class="text-sm font-semibold text-white mb-1">Importar Voz Pronta (.zip / .pth / .index)</h2>
         <div class="flex flex-col sm:flex-row gap-2">
-          <input id="uploadModelName" type="text" placeholder="Nome (ex: thiago_voz)" class="sm:w-1/3 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
+          <input id="uploadModelName" type="text" placeholder="Nome (ex: Pintinho)" class="sm:w-1/3 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
           <input id="uploadModelFiles" type="file" multiple accept=".pth,.index,.zip" class="flex-1 text-sm bg-slate-950 border border-slate-700 rounded-xl p-1" />
           <button onclick="uploadModel()" class="bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold px-4 py-2 rounded-xl cursor-pointer">Enviar</button>
         </div>
@@ -248,16 +288,25 @@
       if (!RVC_API) return;
       const res = await fetch(`${RVC_API}/models`);
       const data = await res.json();
+      const ready = data.models.filter(m => m.has_pth);
+      $("inferModel").innerHTML = ready.length
+        ? ready.map(m => `<option value="${m.name}">${m.name}</option>`).join("")
+        : `<option value="">Nenhum modelo pronto ainda</option>`;
+
       if (!data.models.length) {
-        $("inferModel").innerHTML = `<option value="">Nenhum modelo ainda</option>`;
         $("modelsList").innerHTML = `<p class="text-slate-500">Treine um modelo ou importe um .zip acima.</p>`;
         return;
       }
-      $("inferModel").innerHTML = data.models.map(m => `<option value="${m.name}">${m.name}</option>`).join("");
       $("modelsList").innerHTML = data.models.map(m => `
-        <div class="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl px-4 py-3">
-          <div><p class="font-semibold text-white">${m.name}</p><p class="text-xs text-slate-500">${m.pth}</p></div>
-          <a href="${RVC_API}/models/${encodeURIComponent(m.name)}/download" class="text-xs font-semibold bg-slate-800 text-indigo-400 px-3 py-2 rounded-lg">⬇️ Baixar .zip</a>
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-xl px-4 py-3">
+          <div>
+            <p class="font-semibold text-white">${m.name}</p>
+            <p class="text-xs text-slate-500">${m.pth} ${m.has_checkpoint ? "• ✅ Com arquivos G/D" : ""}</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            ${m.has_pth ? `<a href="${RVC_API}/models/${encodeURIComponent(m.name)}/download" class="text-xs font-semibold bg-slate-800 text-indigo-400 px-3 py-2 rounded-lg">⬇️ Voz (.zip)</a>` : ""}
+            ${m.has_checkpoint ? `<a href="${RVC_API}/models/${encodeURIComponent(m.name)}/download-full" class="text-xs font-semibold bg-amber-950 text-amber-400 border border-amber-800 px-3 py-2 rounded-lg">💾 Treino Completo (.zip)</a>` : ""}
+          </div>
         </div>
       `).join("");
     }
@@ -293,8 +342,27 @@
       fd.append("batch_size", $("trainBatch").value);
       for (const f of $("trainFiles").files) fd.append("files", f);
       $("btnTrain").disabled = true;
+      $("btnResume").disabled = true;
       const res = await fetch(`${RVC_API}/train`, { method: "POST", body: fd });
-      if (!res.ok) { alert(await res.text()); $("btnTrain").disabled = false; return; }
+      if (!res.ok) { alert(await res.text()); $("btnTrain").disabled = false; $("btnResume").disabled = false; return; }
+      $("trainMonitor").classList.remove("hidden");
+      if (trainTimer) clearInterval(trainTimer);
+      trainTimer = setInterval(pollTrainStatus, 3000);
+      pollTrainStatus();
+    }
+
+    async function startResumeTraining() {
+      if (!RVC_API || !$("resumeName").value.trim() || !$("resumeZip").files.length) return alert("Ligue o Kaggle, informe o nome do modelo e selecione o _treino_completo.zip.");
+      const fd = new FormData();
+      fd.append("model_name", $("resumeName").value.trim());
+      fd.append("epochs", $("resumeEpochs").value);
+      fd.append("sample_rate", $("resumeSr").value);
+      fd.append("batch_size", $("resumeBatch").value);
+      fd.append("backup_zip", $("resumeZip").files[0]);
+      $("btnTrain").disabled = true;
+      $("btnResume").disabled = true;
+      const res = await fetch(`${RVC_API}/train/resume`, { method: "POST", body: fd });
+      if (!res.ok) { alert(await res.text()); $("btnTrain").disabled = false; $("btnResume").disabled = false; return; }
       $("trainMonitor").classList.remove("hidden");
       if (trainTimer) clearInterval(trainTimer);
       trainTimer = setInterval(pollTrainStatus, 3000);
@@ -313,8 +381,9 @@
       $("trainLogs").scrollTop = $("trainLogs").scrollHeight;
       if (!data.running) {
         $("btnTrain").disabled = false;
+        $("btnResume").disabled = false;
         clearInterval(trainTimer); trainTimer = null;
-        if (data.status === "completed") loadModels();
+        loadModels();
       }
     }
 
